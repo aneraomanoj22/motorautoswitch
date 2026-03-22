@@ -1,0 +1,16 @@
+{
+  "name": "STM8S_StdPeriph_Driver",
+  "version": "2.3.1",
+  "description": "STM8S Standard Peripheral Library",
+  "keywords": ["stm8", "standard", "peripheral"],
+  "authors": [
+    {
+      "name": "STMicroelectronics"
+    }
+  ],
+  "license": "Proprietary",
+  "homeurl": "https://www.st.com/",
+  "include_dir": "STM8S_StdPeriph_Driver/inc",
+  "srcDir": "STM8S_StdPeriph_Driver/src",
+  "srcFilter": ["+<*>"]
+}
