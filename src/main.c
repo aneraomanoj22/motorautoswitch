@@ -92,6 +92,7 @@ uint16_t OFFSET = 512;
 /* Timer */
 volatile uint32_t stableCounter = 0;
 volatile uint32_t tim4_irq_count = 0;
+volatile uint8_t tim2_triggered = 0;
 uint8_t timerRunning = 1;  // set 1 for testing, will be set to 0 after stableCounter reaches threshold
 uint8_t faultState = 1;
 
@@ -114,8 +115,8 @@ void main(void)
     GPIO_Config();
     UART1_Config();
     TIM4_Config();
-    ADC_Calibration();
     TIM2_Config();
+    ADC_Calibration();
     ADC_Config();
 
     enableInterrupts();
@@ -123,6 +124,13 @@ void main(void)
 
     while(1)
     {
+        // this is common code that runs in main loop, can be used for testing or other purposes
+        // if (tim2_triggered)
+        // {
+        //     tim2_triggered = 0;
+        //     UART1_SendString("TIM2 IRQ count=");
+        // }
+
         if(count >= TOTAL_SAMPLES)
         {
             uint32_t meanY = sumY / count;
@@ -214,13 +222,15 @@ void TIM4_Config(void)
 
 void TIM2_Config(void)
 {
-    TIM2_TimeBaseInit(TIM2_PRESCALER_1, 7999);  // 500us period
+    TIM2_TimeBaseInit(TIM2_PRESCALER_16, 499);  // 500us period
+    TIM2_ITConfig(TIM2_IT_UPDATE, ENABLE);
     TIM2_Cmd(ENABLE);
 }
 
-INTERRUPT_HANDLER(TIM2_UPD_OVF_IRQHandler, 21)
+INTERRUPT_HANDLER(TIM2_UPD_OVF_BRK_IRQHandler, 13)
 {
     TIM2_ClearITPendingBit(TIM2_IT_UPDATE);
+    tim2_triggered = 1;    
     ADC1_StartConversion();
 }
 
