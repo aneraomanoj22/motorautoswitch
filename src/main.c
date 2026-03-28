@@ -1,10 +1,68 @@
 #include "stm8s.h"
-#include "stm8s_gpio.h"
-#include "stm8s_clk.h"
-#include "stm8s_tim4.h"
-#include "stm8s_tim2.h"
-#include "stm8s_adc1.h"
-#include "stm8s_uart1.h"
+
+/* Private typedef -----------------------------------------------------------*/
+/* Private define ------------------------------------------------------------*/
+#define PUTCHAR_PROTOTYPE int putchar(int c)
+#define GETCHAR_PROTOTYPE int getchar(void)
+
+static void UART1_SendString(const char *s)
+{
+    while (*s) {
+        UART1_SendData8((uint8_t)*s++);
+        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+    }
+}
+
+static void UART1_SendU16(uint16_t value)
+{
+    char buf[6];
+    int pos = 0;
+    if (value == 0) {
+        UART1_SendData8('0');
+        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+        return;
+    }
+    while (value > 0 && pos < 5) {
+        buf[pos++] = '0' + (value % 10);
+        value /= 10;
+    }
+    while (pos--) {
+        UART1_SendData8((uint8_t)buf[pos]);
+        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+    }
+}
+
+static void UART1_SendU32(uint32_t value)
+{
+    char buf[11];
+    int pos = 0;
+    if (value == 0) {
+        UART1_SendData8('0');
+        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+        return;
+    }
+    while (value > 0 && pos < 10) {
+        buf[pos++] = '0' + (value % 10);
+        value /= 10;
+    }
+    while (pos--) {
+        UART1_SendData8((uint8_t)buf[pos]);
+        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+    }
+}
+
+/* Private macro -------------------------------------------------------------*/
+/* Some chips have UART1, but other chips only have UART2 and not UART1. 
+ * We want this example to work on both types of chips, so we 
+ * macro-define all the correct SPL functions to the default UART of the device. 
+ * 
+ * UART1 devices: STM8S208, STM8S207, STM8S007, STM8S103, STM8S003, STM8S001, STM8S903
+ * STM8AF52Ax, STM8AF62Ax
+ * UART2 devices (which do not have UART1): STM8S105, STM8S005, STM8AF626x
+ * 
+ * For the TX and RX pins, see chip datasheet.
+ * For STM8S103 devices, this is e.g. TX=PD5, RX=PD6.
+*/
 
 /* ================= CONFIG ================= */
 
@@ -41,10 +99,6 @@ uint8_t faultState = 1;
 void CLK_Config(void);
 void GPIO_Config(void);
 void UART1_Config(void);
-void UART1_SendChar(char c);
-void UART1_SendString(const char *s);
-void UART1_SendHex16(uint16_t v);
-void UART1_SendDec(uint16_t v);
 void ADC_Config(void);
 void ADC_Calibration(void);
 void TIM4_Config(void);
@@ -79,8 +133,13 @@ void main(void)
             uint32_t voltageY10 = ((uint32_t)rmsY * ADC_VOLTAGE_SCALE) / ADC_MAX; // 0.1V units
             uint32_t voltageB10 = ((uint32_t)rmsB * ADC_VOLTAGE_SCALE) / ADC_MAX; // 0.1V units
 
-            UART1_SendString("Y:"); UART1_SendHex16((uint16_t)voltageY10);
-            UART1_SendString(" B:"); UART1_SendHex16((uint16_t)voltageB10);
+            UART1_SendString("Y: ");
+            UART1_SendU32(voltageY10);
+            UART1_SendString(" (0.1V) ");
+            UART1_SendString("B: ");
+            UART1_SendU32(voltageB10);
+            UART1_SendString(" (0.1V) count: ");
+            UART1_SendU16(count);
             UART1_SendString("\r\n");
 
             /* ===== FAULT LOGIC ===== */
@@ -161,9 +220,8 @@ void TIM2_Config(void)
 void UART1_Config(void)
 {
     UART1_DeInit();
-    UART1_Init((uint32_t)9600, UART1_WORDLENGTH_8D,
-               UART1_STOPBITS_1, UART1_PARITY_NO,
-               UART1_SYNCMODE_CLOCK_DISABLE, UART1_MODE_TXRX_ENABLE);
+    UART1_Init((uint32_t)115200, UART1_WORDLENGTH_8D, UART1_STOPBITS_1, UART1_PARITY_NO,
+              UART1_SYNCMODE_CLOCK_DISABLE, UART1_MODE_TXRX_ENABLE);
 }
 
 void UART1_SendChar(char c)
@@ -172,42 +230,7 @@ void UART1_SendChar(char c)
     while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
 }
 
-void UART1_SendString(const char *s)
-{
-    while(*s)
-    {
-        UART1_SendChar(*s++);
-    }
-}
 
-void UART1_SendDec(uint16_t v)
-{
-    char buf[6] = {0};
-    int idx = 5;
-    if (v == 0)
-    {
-        UART1_SendChar('0');
-        return;
-    }
-    while (v > 0 && idx > 0)
-    {
-        buf[--idx] = '0' + (v % 10);
-        v /= 10;
-    }
-    for (; idx < 5; idx++)
-        UART1_SendChar(buf[idx]);
-}
-
-void UART1_SendHex16(uint16_t v)
-{
-    const char hex[] = "0123456789ABCDEF";
-    for(int i = 3; i >= 0; i--)
-    {
-        uint8_t d = (v >> (i*4)) & 0xF;
-        UART1_SendData8(hex[d]);
-        while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
-    }
-}
 
 /* ================= ADC CALIBRATION ================= */
 void ADC_Calibration(void)
@@ -290,17 +313,6 @@ INTERRUPT_HANDLER(ADC1_IRQHandler, 22)
                               ADC1_ALIGN_RIGHT);
     }
 
-    if ((count % 50) == 0)
-    {
-        UART1_SendString("ADC=");
-        UART1_SendDec(val);
-        UART1_SendString(" ch=");
-        UART1_SendDec((uint16_t)ch_index);
-        UART1_SendString(" cnt=");
-        UART1_SendDec(count);
-        UART1_SendString("\r\n");
-    }
-
     ch_index ^= 1;  // toggle 0 ↔ 1
 
     ADC1_ClearITPendingBit(ADC1_IT_EOC);
@@ -352,3 +364,51 @@ uint16_t isqrt(uint32_t num)
     }
     return (uint16_t)res;
 }
+
+/**
+  * @brief Retargets the C library printf function to the UART.
+  * @param c Character to send
+  * @retval char Character sent
+  */
+PUTCHAR_PROTOTYPE
+{
+    UART1_SendData8((uint8_t)c);
+    while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
+    return c;
+}
+
+GETCHAR_PROTOTYPE
+{
+    while (UART1_GetFlagStatus(UART1_FLAG_RXNE) == RESET);
+    return UART1_ReceiveData8();
+}
+
+
+#ifdef USE_FULL_ASSERT
+
+/**
+  * @brief  Reports the name of the source file and the source line number
+  *   where the assert_param error has occurred.
+  * @param file: pointer to the source file name
+  * @param line: assert_param error line source number
+  * @retval None
+  */
+void assert_failed(uint8_t* file, uint32_t line)
+{ 
+  /* User can add his own implementation to report the file name and line number,
+     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  (void) file;
+  (void) line;
+  /* Infinite loop */
+  while (1)
+  {
+  }
+}
+#endif
+
+/**
+  * @}
+  */
+
+
+/************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/
