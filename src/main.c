@@ -91,7 +91,8 @@ uint16_t OFFSET = 512;
 
 /* Timer */
 volatile uint32_t stableCounter = 0;
-uint8_t timerRunning = 0;
+volatile uint32_t tim4_irq_count = 0;
+uint8_t timerRunning = 1;  // set 1 for testing, will be set to 0 after stableCounter reaches threshold
 uint8_t faultState = 1;
 
 /* ================= FUNCTION PROTOTYPES ================= */
@@ -169,6 +170,7 @@ void main(void)
             sumY = sumB = 0;
             count = 0;
         }
+
     }
 }
 
@@ -214,6 +216,12 @@ void TIM2_Config(void)
 {
     TIM2_TimeBaseInit(TIM2_PRESCALER_1, 7999);  // 500us period
     TIM2_Cmd(ENABLE);
+}
+
+INTERRUPT_HANDLER(TIM2_UPD_OVF_IRQHandler, 21)
+{
+    TIM2_ClearITPendingBit(TIM2_IT_UPDATE);
+    ADC1_StartConversion();
 }
 
 /* ================= UART1 ================= */
@@ -292,7 +300,7 @@ INTERRUPT_HANDLER(ADC1_IRQHandler, 22)
     int16_t centered = val - OFFSET;
     int32_t temp = (int32_t)centered;
     uint32_t square = (uint32_t)(temp * temp);
-
+    count++;
     if(ch_index == 0)
     {
         sumY += square;
@@ -315,6 +323,17 @@ INTERRUPT_HANDLER(ADC1_IRQHandler, 22)
 
     ch_index ^= 1;  // toggle 0 ↔ 1
 
+    if ((count % 50) == 0)
+    {
+        UART1_SendString("ADC count=");
+        UART1_SendU16(count);
+        UART1_SendString(" val=");
+        UART1_SendU16(val);
+        UART1_SendString(" ch=");
+        UART1_SendU16(ch_index);
+        UART1_SendString("\r\n");
+    }
+
     ADC1_ClearITPendingBit(ADC1_IT_EOC);
 }
 /* ================= TIMER INTERRUPT ================= */
@@ -323,13 +342,21 @@ INTERRUPT_HANDLER(TIM4_UPD_OVF_IRQHandler, 23)
 {
     TIM4_ClearITPendingBit(TIM4_IT_UPDATE);
 
+    // below code is for testing timer interrupt, can be removed in final version
+    // tim4_irq_count++;
+    // if ((tim4_irq_count % 100) == 0) {
+    //     UART1_SendString("TIM4 IRQ\r\n");
+    // }
+
     if (timerRunning)
     {
         stableCounter++;
 
-        if (stableCounter >= 300000) // ~5 min
+        if (stableCounter >= 1000) // ~5 min
         {
             faultState = 0;
+
+            UART1_SendString("Auto Timer out is completed. motor is starting.\r\n");
 
             GPIO_WriteLow(GPIOD, GPIO_PIN_3);  // Fault OFF
             GPIO_WriteHigh(GPIOB, GPIO_PIN_4); // OK ON
