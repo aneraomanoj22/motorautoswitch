@@ -1,4 +1,5 @@
 #include "stm8s.h"
+// #include "stm8s_itc.h"
 
 /* Private typedef -----------------------------------------------------------*/
 /* Private define ------------------------------------------------------------*/
@@ -133,8 +134,21 @@ void main(void)
 
         if(count >= TOTAL_SAMPLES)
         {
-            uint32_t meanY = sumY / count;
-            uint32_t meanB = sumB / count;
+
+            disableInterrupts();
+
+            uint16_t localCount = count;
+            uint32_t localSumY = sumY;
+            uint32_t localSumB = sumB;
+
+            count = 0;
+            sumY = 0;
+            sumB = 0;
+
+            enableInterrupts();
+
+            uint32_t meanY = localSumY / localCount;
+            uint32_t meanB = localSumB / localCount;
 
             rmsY = isqrt(meanY);
             rmsB = isqrt(meanB);
@@ -230,7 +244,7 @@ void TIM2_Config(void)
 INTERRUPT_HANDLER(TIM2_UPD_OVF_BRK_IRQHandler, 13)
 {
     TIM2_ClearITPendingBit(TIM2_IT_UPDATE);
-    tim2_triggered = 1;    
+    tim2_triggered = 1; 
     ADC1_StartConversion();
 }
 
@@ -290,61 +304,25 @@ void ADC_Config(void)
         ADC1_CONVERSIONMODE_SINGLE,
         ADC1_CHANNEL_2,
         ADC1_PRESSEL_FCPU_D2,
-        ADC1_EXTTRIG_TIM,
-        ENABLE,
+        ADC1_EXTTRIG_GPIO,
+        DISABLE,
         ADC1_ALIGN_RIGHT,
         ADC1_SCHMITTTRIG_ALL,
         DISABLE
     );
-
+    ADC1_ClearITPendingBit(ADC1_IT_EOC);
     ADC1_ITConfig(ADC1_IT_EOC, ENABLE);
     ADC1_Cmd(ENABLE);
+    ADC1_StartConversion();
 }
 
 /* ================= ADC INTERRUPT ================= */
 
 INTERRUPT_HANDLER(ADC1_IRQHandler, 22)
 {
-    uint16_t val = ADC1_GetConversionValue();
-
-    int16_t centered = val - OFFSET;
-    int32_t temp = (int32_t)centered;
-    uint32_t square = (uint32_t)(temp * temp);
     count++;
-    if(ch_index == 0)
-    {
-        sumY += square;
-
-        // Switch to B phase (CH3)
-        ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE,
-                              ADC1_CHANNEL_3,
-                              ADC1_ALIGN_RIGHT);
-    }
-    else
-    {
-        sumB += square;
-        count++;
-
-        // Switch back to Y phase (CH2)
-        ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE,
-                              ADC1_CHANNEL_2,
-                              ADC1_ALIGN_RIGHT);
-    }
-
-    ch_index ^= 1;  // toggle 0 ↔ 1
-
-    if ((count % 50) == 0)
-    {
-        UART1_SendString("ADC count=");
-        UART1_SendU16(count);
-        UART1_SendString(" val=");
-        UART1_SendU16(val);
-        UART1_SendString(" ch=");
-        UART1_SendU16(ch_index);
-        UART1_SendString("\r\n");
-    }
-
     ADC1_ClearITPendingBit(ADC1_IT_EOC);
+    
 }
 /* ================= TIMER INTERRUPT ================= */
 
