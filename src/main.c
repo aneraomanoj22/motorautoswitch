@@ -117,7 +117,7 @@ void main(void)
     UART1_Config();
     TIM4_Config();
     TIM2_Config();
-    ADC_Calibration();
+    // ADC_Calibration();
     ADC_Config();
 
     enableInterrupts();
@@ -125,6 +125,7 @@ void main(void)
 
     while(1)
     {
+
         // this is common code that runs in main loop, can be used for testing or other purposes
         // if (tim2_triggered)
         // {
@@ -147,8 +148,12 @@ void main(void)
 
             enableInterrupts();
 
-            uint32_t meanY = localSumY / localCount;
-            uint32_t meanB = localSumB / localCount;
+            uint32_t meanY = localSumY / (localCount / 2);
+            uint32_t meanB = localSumB / (localCount / 2);
+
+            UART1_SendString("Samples: ");
+            UART1_SendU16(localCount);
+            UART1_SendString("\t");
 
             rmsY = isqrt(meanY);
             rmsB = isqrt(meanB);
@@ -214,13 +219,8 @@ void GPIO_Config(void)
     /* Outputs */
     GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Fault LED
     GPIO_Init(GPIOB, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // OK LED
+    GPIO_Init(GPIOB, GPIO_PIN_5, GPIO_MODE_OUT_PP_LOW_FAST); // Debug LED
     GPIO_Init(GPIOD, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // Relay
-
-    GPIO_Init(GPIOC, GPIO_PIN_7, GPIO_MODE_OUT_PP_LOW_FAST);
-    GPIO_Init(GPIOC, GPIO_PIN_6, GPIO_MODE_OUT_PP_LOW_FAST);
-
-    GPIO_WriteHigh(GPIOC, GPIO_PIN_7);
-    GPIO_WriteLow(GPIOC, GPIO_PIN_6);
 }
 
 /* ================= TIM4 (1ms Timer) ================= */
@@ -244,7 +244,8 @@ void TIM2_Config(void)
 INTERRUPT_HANDLER(TIM2_UPD_OVF_BRK_IRQHandler, 13)
 {
     TIM2_ClearITPendingBit(TIM2_IT_UPDATE);
-    tim2_triggered = 1; 
+    // tim2_triggered = 1; 
+    // GPIO_WriteHigh(GPIOB, GPIO_PIN_5);
     ADC1_StartConversion();
 }
 
@@ -301,28 +302,51 @@ void ADC_Config(void)
     ADC1_DeInit();
 
     ADC1_Init(
-        ADC1_CONVERSIONMODE_SINGLE,
-        ADC1_CHANNEL_2,
-        ADC1_PRESSEL_FCPU_D2,
+        ADC1_CONVERSIONMODE_SINGLE,   // IMPORTANT: single for channel switching
+        ADC1_CHANNEL_2,               // Start with Y (PC2)
+        ADC1_PRESSEL_FCPU_D18,
         ADC1_EXTTRIG_GPIO,
         DISABLE,
         ADC1_ALIGN_RIGHT,
-        ADC1_SCHMITTTRIG_ALL,
+        ADC1_SCHMITTTRIG_CHANNEL2,
         DISABLE
     );
-    ADC1_ClearITPendingBit(ADC1_IT_EOC);
-    ADC1_ITConfig(ADC1_IT_EOC, ENABLE);
+
+    ADC1_ITConfig(ADC1_IT_EOCIE, ENABLE);
     ADC1_Cmd(ENABLE);
-    ADC1_StartConversion();
 }
 
-/* ================= ADC INTERRUPT ================= */
 
-INTERRUPT_HANDLER(ADC1_IRQHandler, 22)
+/* ===== ADC INTERRUPT (defined in same file) ===== */
+void ADC1_IRQHandler(void) __interrupt(22)
 {
+    uint16_t adc = ADC1_GetConversionValue();
+
+    int32_t centered = (int32_t)adc - OFFSET;
+
+    uint32_t square = (uint32_t)(centered * centered);
+
+    if (ch_index == 0)
+    {
+        sumY += square;
+        ch_index = 1;
+
+        ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE, ADC1_CHANNEL_3, ADC1_ALIGN_RIGHT);
+    }
+    else
+    {
+        sumB += square;
+        ch_index = 0;
+
+        ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE, ADC1_CHANNEL_2, ADC1_ALIGN_RIGHT);
+    }
+
     count++;
+
+    /* Debug pulse (very fast toggle) */
+    GPIO_WriteReverse(GPIOB, GPIO_PIN_5);
+
     ADC1_ClearITPendingBit(ADC1_IT_EOC);
-    
 }
 /* ================= TIMER INTERRUPT ================= */
 
@@ -335,6 +359,7 @@ INTERRUPT_HANDLER(TIM4_UPD_OVF_IRQHandler, 23)
     // if ((tim4_irq_count % 100) == 0) {
     //     UART1_SendString("TIM4 IRQ\r\n");
     // }
+    // GPIO_WriteHigh(GPIOB, GPIO_PIN_5);
 
     if (timerRunning)
     {

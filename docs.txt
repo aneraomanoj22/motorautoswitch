@@ -1,178 +1,213 @@
 STM8S003F3 Motor Phase Monitoring System - Documentation
-=====================================================
+=========================================================
 
 OVERVIEW
 --------
-This project implements a motor phase monitoring system using STM8S003F3 microcontroller.
-It continuously monitors two motor phases (Y and B) using ADC channels, calculates RMS voltage values,
-and controls fault indicators and relay based on configurable voltage thresholds.
+This project implements a real-time motor phase monitoring system using STM8S003F3 microcontroller.
+It samples two AC phases (Y and B), calculates RMS voltage, detects faults, and controls LEDs and relay.
+UART debug messages are used for monitoring system behavior.
 
 HARDWARE SETUP
 --------------
-- Microcontroller: STM8S003F3P6
-- ADC Channels:
-  - Channel 2 (PC2): Y Phase input
-  - Channel 3 (PC3): B Phase input
-- Outputs:
-  - PC3: Fault LED (active high)
-  - PB4: OK LED (active high)
-  - PD4: Relay control (active high)
-- Additional pins:
-  - PC7: Control output (high)
-  - PC6: Control output (low)
+Microcontroller: STM8S003F3P6
 
-SOFTWARE ARCHITECTURE
----------------------
+ADC Inputs:
+- Channel 2 (PC2): Y Phase
+- Channel 3 (PC3): B Phase
+
+Outputs:
+- PD3: Fault LED (active high)
+- PB4: OK LED (active high)
+- PB5: Debug LED (toggle in ADC interrupt)
+- PD4: Relay control
+
+SYSTEM ARCHITECTURE
+-------------------
+The system uses timer-driven ADC sampling and interrupt-based processing.
+
+Key design:
+- TIM2 triggers ADC conversion periodically
+- ADC interrupt reads values and switches channels
+- RMS is computed in main loop
+- TIM4 provides system timing (1 ms tick)
 
 CONFIGURATION PARAMETERS
 ------------------------
-- SAMPLES: Number of ADC samples for RMS calculation (deprecated, use TOTAL_SAMPLES)
-- AC_FREQ: Input AC frequency in Hz (50 or 60) - CRITICAL for accurate RMS
-- SAMPLE_RATE: ADC samples per second per channel (Hz)
-- CYCLES_TO_MEASURE: Number of complete AC cycles to sample
-- TOTAL_SAMPLES: Calculated samples needed (cycles * samples_per_cycle * channels)
-- VREF: ADC reference voltage (5.0V)
-- ADC_MAX: Maximum ADC value (1023)
-- GAIN: Voltage amplification factor (100.0)
-- VOLT_THRESHOLD: Minimum voltage threshold for both phases (180.0V)
+AC_FREQ = 50 Hz
+SAMPLE_RATE = 1000 samples/sec
+CYCLES_TO_MEASURE = 5
+TOTAL_SAMPLES = 200
 
-FREQUENCY CONSIDERATIONS
-------------------------
-The input AC frequency is CRITICAL for accurate RMS voltage measurement:
+ADC_MAX = 1023
+ADC_VOLTAGE_SCALE = 500
+VOLT_THRESHOLD = 1800 (represents 180.0V)
 
-1. SAMPLING THEOREM: Must sample at least 2x the AC frequency (Nyquist)
-2. CYCLE SYNCHRONIZATION: Sample complete AC cycles to avoid phase errors
-3. ALIASING PREVENTION: Higher sampling rates reduce measurement errors
+SAMPLING STRATEGY
+-----------------
+TIM2 generates interrupt every 500 microseconds.
 
-For 50Hz AC: 20ms cycle time
-For 60Hz AC: 16.67ms cycle time
+Each interrupt:
+- Starts ADC conversion
 
-Current config (50Hz, 1000Hz sample rate, 5 cycles):
-- Samples per cycle: 1000/50 = 20 samples/cycle
-- Total samples needed: 5 * 20 * 2 = 200 samples
-- Measurement time: 5 * 20ms = 100ms
+ADC interrupt:
+- Reads ADC value
+- Removes offset
+- Squares value
+- Stores into Y or B accumulator
+- Switches ADC channel
+- Increments sample count
 
-RECOMMENDED SETTINGS:
-- 50Hz mains: AC_FREQ=50, SAMPLE_RATE=1000
-- 60Hz mains: AC_FREQ=60, SAMPLE_RATE=1200
-- Minimum cycles: 3-5 for good accuracy
-
-MAIN OPERATION FLOW
--------------------
-
-1. INITIALIZATION
-   - Configure system clock (HSI divider)
-   - Setup GPIO pins for ADC inputs and outputs
-   - Configure TIM4 for 1ms interrupts
-   - Setup ADC1 for continuous conversion on channel 2
-   - Enable interrupts
-
-2. OFFSET CALIBRATION
-   - Take 100 ADC readings with no input
-   - Calculate average offset value (stored in OFFSET)
-
-3. CONTINUOUS MONITORING LOOP
-   - Wait for SAMPLES number of ADC conversions
-   - Calculate RMS values for both phases
-   - Convert to actual voltages using gain factor
-   - Check fault conditions
-
-FAULT LOGIC
------------
-- BOTH phases must exceed VOLT_THRESHOLD for normal operation
-- If both phases are above threshold:
-  - Start 5-minute stability timer
-  - Turn OFF fault LED, turn ON OK LED
-  - After 5 minutes, turn ON relay
-- If either phase drops below threshold:
-  - Reset stability timer
-  - Turn ON fault LED, turn OFF OK LED and relay
-
-ADC OPERATION
--------------
-- Uses continuous conversion mode
-- Alternates between channels 2 and 3 in interrupt handler
-- Applies offset correction to readings
-- Accumulates squared values for RMS calculation
-- Interrupt-driven for real-time processing
-
-TIMER OPERATION
----------------
-- TIM4 configured for 1ms interrupts (prescaler 128, period 125)
-- Used for 5-minute stability timing (300,000 ticks)
-- Interrupt handler increments stableCounter when timerRunning is active
+ADC INTERRUPT FLOW
+------------------
+1. Read ADC value
+2. Subtract OFFSET
+3. Square result
+4. Add to sumY or sumB
+5. Switch channel (PC2 ↔ PC3)
+6. Increment count
+7. Toggle debug LED (PB5)
 
 RMS CALCULATION
 ---------------
-- Uses integer square root algorithm for efficiency
-- Formula: RMS = sqrt(mean_of_squares)
-- Applied to both Y and B phase measurements
-- Voltage = (RMS * VREF / ADC_MAX) * GAIN
+RMS = sqrt(mean of squares)
 
-INTERRUPT HANDLERS
-------------------
-- ADC1_IRQHandler: Processes ADC conversions, alternates channels
-- TIM4_UPD_OVF_IRQHandler: Handles 1ms timer for stability timing
+Steps:
+- meanY = sumY / samples_per_channel
+- meanB = sumB / samples_per_channel
+- rmsY = integer sqrt(meanY)
+- rmsB = integer sqrt(meanB)
 
-POWER-ON BEHAVIOR
+Voltage calculation:
+Voltage = (RMS * ADC_VOLTAGE_SCALE) / ADC_MAX
+
+MAIN LOOP OPERATION
+-------------------
+1. Wait until TOTAL_SAMPLES collected
+2. Disable interrupts
+3. Copy sumY, sumB, count
+4. Reset accumulators
+5. Enable interrupts
+6. Compute RMS
+7. Convert to voltage
+8. Print values via UART
+
+UART DEBUG OUTPUT
 -----------------
-- All outputs initialized to safe state
-- Fault LED ON, OK LED OFF, Relay OFF
-- System waits for stable phase voltages before enabling motor
+Example:
+ASMOTOR init
+Samples: 200    Y: 2300 (0.1V) B: 2280 (0.1V)
+
+Used for:
+- Monitoring voltage
+- Verifying sampling
+- Debugging system behavior
+
+FAULT LOGIC
+-----------
+Condition:
+Both Y and B voltage must be above threshold.
+
+If TRUE:
+- Fault LED OFF
+- OK LED ON
+- Start stability timer
+
+If FALSE:
+- Fault LED ON
+- OK LED OFF
+- Relay OFF
+- Reset timer
+
+TIMER SYSTEM
+------------
+TIM2:
+- Used for ADC triggering
+- Period: 500 µs
+
+TIM4:
+- 1 ms interrupt
+- Used for stability timing
+
+STABILITY TIMER
+---------------
+- Runs when voltage is stable
+- After threshold time:
+  - Relay ON
+  - Motor starts
+
+OFFSET CALIBRATION
+------------------
+OFFSET = average of ADC readings with no input
+
+Used to remove DC bias:
+centered_value = adc - OFFSET
+
+DEBUGGING METHODS
+-----------------
+1. GPIO Debug:
+   - PB5 toggles in ADC interrupt
+   - Check using oscilloscope
+
+2. UART Debug:
+   - Monitor voltage values
+   - Verify sampling count
+
+3. Validation:
+   - Ensure TIM2 interrupt is running
+   - Ensure ADC interrupt is firing
+   - Check count increment
+
+COMMON ISSUES
+-------------
+No ADC interrupt:
+- Check TIM2 configuration
+- Ensure global interrupts enabled
+
+Incorrect RMS:
+- Missing offset calibration
+- Wrong scaling factor
+
+Noise in readings:
+- Hardware grounding issue
+- Add filtering
+
+No sampling:
+- ADC not triggered
+- Check TIM2 ISR
+
+SYSTEM FLOW
+-----------
+TIM2 → ADC Start
+      ↓
+ADC Interrupt → Read + Process + Channel Switch
+      ↓
+Accumulate samples
+      ↓
+Main Loop → RMS Calculation
+      ↓
+UART Output + Fault Logic
+      ↓
+TIM4 → Stability Timer
 
 SAFETY FEATURES
 ---------------
-- Offset calibration prevents false readings
-- Both phases must be valid for motor enable
-- 5-minute stability delay prevents premature enabling
-- Automatic fault detection and shutdown
+- Dual-phase validation
+- RMS-based detection
+- Stability delay before relay ON
+- Immediate shutdown on fault
 
-BUILD REQUIREMENTS
-------------------
-- PlatformIO with ST STM8 platform
-- STM8S Standard Peripheral Library (SPL)
-- SDCC compiler toolchain
-- stm8s_conf.h configuration file in include/ directory
-
-FILES
------
-- src/main.c: Main application code
-- include/stm8s_conf.h: SPL configuration
-- platformio.ini: Build configuration
-- lib/STM8S_StdPeriph_Driver/: SPL source files
-
-COMPILATION
------------
-Use PlatformIO:
-  pio run          # Build project
-  pio run -t upload # Build and upload to device
-
-DEBUGGING
----------
-- Monitor ADC values through debugger
-- Check GPIO states for LED/relay control
-- Verify timing with oscilloscope on timer pins
-- Use serial output if UART is added
-
-POTENTIAL IMPROVEMENTS
-----------------------
-1. ZERO-CROSSING DETECTION: Synchronize sampling with AC zero-crossings
-2. PLL-BASED SAMPLING: Use phase-locked loop for precise frequency tracking
-3. DIGITAL FILTERS: Add low-pass filters to reduce noise
-4. CALIBRATION ROUTINE: Automatic gain/offset calibration
-5. MULTI-HARMONIC ANALYSIS: Detect harmonic distortion
-6. POWER FACTOR MEASUREMENT: Calculate phase difference between voltage/current
-
-FREQUENCY IMPACT EXAMPLES:
-- Wrong frequency setting → ±10-20% RMS error
-- Insufficient samples → noisy measurements
-- Non-synchronized sampling → phase-dependent errors
-- Aliasing from high-frequency noise → false readings
-
-AUTHOR
-------
-Generated documentation for STM8 motor monitoring system.
+FUTURE IMPROVEMENTS
+-------------------
+1. Zero-cross detection
+2. Digital filtering
+3. Auto calibration
+4. Frequency detection
+5. Power factor measurement
 
 VERSION
 -------
-1.0 - Initial implementation
+v2.0 - Updated
+- Timer-triggered ADC
+- Dual-channel interrupt sampling
+- UART debug added
+- Improved RMS logic
