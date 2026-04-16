@@ -179,7 +179,7 @@ void main(void)
                     stableCounter = 0;
                 }
 
-                GPIO_WriteLow(GPIOD, GPIO_PIN_3);  // Fault LED OFF
+                GPIO_WriteLow(GPIOC, GPIO_PIN_3);  // Fault LED OFF
                 GPIO_WriteHigh(GPIOB, GPIO_PIN_4); // OK LED ON
             }
             else
@@ -188,7 +188,7 @@ void main(void)
                 stableCounter = 0;
                 faultState = 1;
 
-                GPIO_WriteHigh(GPIOD, GPIO_PIN_3); // Fault LED ON
+                GPIO_WriteHigh(GPIOC, GPIO_PIN_3); // Fault LED ON
                 GPIO_WriteLow(GPIOB, GPIO_PIN_4);  // OK LED OFF
                 GPIO_WriteLow(GPIOD, GPIO_PIN_4);  // Relay OFF
             }
@@ -213,11 +213,11 @@ void CLK_Config(void)
 void GPIO_Config(void)
 {
     /* ADC Inputs */
-    GPIO_Init(GPIOC, GPIO_PIN_2, GPIO_MODE_IN_FL_NO_IT); // Y phase
-    GPIO_Init(GPIOC, GPIO_PIN_3, GPIO_MODE_IN_FL_NO_IT); // B phase
+    GPIO_Init(GPIOD, GPIO_PIN_2, GPIO_MODE_IN_FL_NO_IT); // B phase - AIN3
+    GPIO_Init(GPIOC, GPIO_PIN_4, GPIO_MODE_IN_FL_NO_IT); // Y phase - AIN2
 
     /* Outputs */
-    GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Fault LED
+    GPIO_Init(GPIOC, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Fault LED
     GPIO_Init(GPIOB, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // OK LED
     GPIO_Init(GPIOB, GPIO_PIN_5, GPIO_MODE_OUT_PP_LOW_FAST); // Debug LED
     GPIO_Init(GPIOD, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // Relay
