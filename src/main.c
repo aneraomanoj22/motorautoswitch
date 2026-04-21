@@ -87,8 +87,15 @@ volatile uint32_t sumY = 0, sumB = 0;
 volatile uint16_t count = 0;
 volatile uint8_t ch_index = 0;
 
+volatile uint16_t maxY = 0;
+volatile uint16_t maxB = 0;
+
+#define ADC_THRESHOLD 20   // adjust experimentally
+
 uint16_t rmsY = 0, rmsB = 0;
-uint16_t OFFSET = 512;
+// uint16_t OFFSET = 512;
+/* ================= GLOBALS ================= */
+// volatile uint16_t OFFSET = 0;
 
 /* Timer */
 volatile uint32_t stableCounter = 0;
@@ -103,7 +110,7 @@ void CLK_Config(void);
 void GPIO_Config(void);
 void UART1_Config(void);
 void ADC_Config(void);
-void ADC_Calibration(void);
+// void ADC_Calibration(void);
 void TIM4_Config(void);
 void TIM2_Config(void);
 uint16_t isqrt(uint32_t num);
@@ -132,46 +139,27 @@ void main(void)
         //     tim2_triggered = 0;
         //     UART1_SendString("TIM2 IRQ count=");
         // }
+        
+            // UART1_SendString("Samples: ");
+            // UART1_SendU16(count);
+            // UART1_SendString("\n");
 
         if(count >= TOTAL_SAMPLES)
         {
 
             disableInterrupts();
 
-            uint16_t localCount = count;
-            uint32_t localSumY = sumY;
-            uint32_t localSumB = sumB;
+            uint16_t peakY = maxY;
+            uint16_t peakB = maxB;
 
+            maxY = 0;
+            maxB = 0;
             count = 0;
-            sumY = 0;
-            sumB = 0;
 
             enableInterrupts();
 
-            uint32_t meanY = localSumY / (localCount / 2);
-            uint32_t meanB = localSumB / (localCount / 2);
-
-            UART1_SendString("Samples: ");
-            UART1_SendU16(localCount);
-            UART1_SendString("\t");
-
-            rmsY = isqrt(meanY);
-            rmsB = isqrt(meanB);
-
-            uint32_t voltageY10 = ((uint32_t)rmsY * ADC_VOLTAGE_SCALE) / ADC_MAX; // 0.1V units
-            uint32_t voltageB10 = ((uint32_t)rmsB * ADC_VOLTAGE_SCALE) / ADC_MAX; // 0.1V units
-
-            UART1_SendString("Y: ");
-            UART1_SendU32(voltageY10);
-            UART1_SendString(" (0.1V) ");
-            UART1_SendString("B: ");
-            UART1_SendU32(voltageB10);
-            UART1_SendString(" (0.1V) count: ");
-            UART1_SendU16(count);
-            UART1_SendString("\r\n");
-
             /* ===== FAULT LOGIC ===== */
-            if ((voltageY10 > VOLT_THRESHOLD) && (voltageB10 > VOLT_THRESHOLD))
+            if (peakY > ADC_THRESHOLD)
             {
                 if (!timerRunning)
                 {
@@ -266,35 +254,35 @@ void UART1_SendChar(char c)
 
 
 /* ================= ADC CALIBRATION ================= */
-void ADC_Calibration(void)
-{
-    ADC1_DeInit();
+// void ADC_Calibration(void)
+// {
+//     ADC1_DeInit();
 
-    ADC1_Init(
-        ADC1_CONVERSIONMODE_CONTINUOUS,
-        ADC1_CHANNEL_2,
-        ADC1_PRESSEL_FCPU_D2,
-        ADC1_EXTTRIG_GPIO,
-        DISABLE,
-        ADC1_ALIGN_RIGHT,
-        ADC1_SCHMITTTRIG_ALL,
-        DISABLE
-    );
+//     ADC1_Init(
+//         ADC1_CONVERSIONMODE_CONTINUOUS,
+//         ADC1_CHANNEL_2,
+//         ADC1_PRESSEL_FCPU_D2,
+//         ADC1_EXTTRIG_GPIO,
+//         DISABLE,
+//         ADC1_ALIGN_RIGHT,
+//         ADC1_SCHMITTTRIG_ALL,
+//         DISABLE
+//     );
 
-    ADC1_Cmd(ENABLE);
+//     ADC1_Cmd(ENABLE);
 
-    /* ===== OFFSET CALIBRATION ===== */
-    uint32_t offset_sum = 0;
-    for(int i = 0; i < 100; i++)
-    {
-        ADC1_StartConversion();
-        while(!ADC1_GetFlagStatus(ADC1_FLAG_EOC));
-        offset_sum += ADC1_GetConversionValue();
-    }
-    OFFSET = offset_sum / 100;
+//     /* ===== OFFSET CALIBRATION ===== */
+//     uint32_t offset_sum = 0;
+//     for(int i = 0; i < 100; i++)
+//     {
+//         ADC1_StartConversion();
+//         while(!ADC1_GetFlagStatus(ADC1_FLAG_EOC));
+//         offset_sum += ADC1_GetConversionValue();
+//     }
+//     OFFSET = offset_sum / 100;
 
-    ADC1_Cmd(DISABLE);
-}
+//     ADC1_Cmd(DISABLE);
+// }
 
 /* ================= ADC ================= */
 void ADC_Config(void)
@@ -322,22 +310,17 @@ void ADC1_IRQHandler(void) __interrupt(22)
 {
     uint16_t adc = ADC1_GetConversionValue();
 
-    int32_t centered = (int32_t)adc - OFFSET;
-
-    uint32_t square = (uint32_t)(centered * centered);
-
     if (ch_index == 0)
     {
-        sumY += square;
-        ch_index = 1;
+        if (adc > maxY) maxY = adc;
 
+        ch_index = 1;
         ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE, ADC1_CHANNEL_3, ADC1_ALIGN_RIGHT);
     }
     else
     {
-        sumB += square;
+        if (adc > maxB) maxB = adc;
         ch_index = 0;
-
         ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE, ADC1_CHANNEL_2, ADC1_ALIGN_RIGHT);
     }
 
