@@ -70,39 +70,32 @@ static void UART1_SendU32(uint32_t value)
 #define SAMPLES            200      // Samples per measurement period
 #define AC_FREQ            50       // AC frequency in Hz (50 or 60)
 #define SAMPLE_RATE        1000     // Samples per second per channel (Hz)
-#define CYCLES_TO_MEASURE  5        // Number of AC cycles to measure
+#define CYCLES_TO_MEASURE  20        // Number of AC cycles to measure
 
 // Voltage scaling in 0.1V units: 5V * 100 (gain) = 500
 #define ADC_VOLTAGE_SCALE  500
 #define ADC_MAX            1023
 
-#define VOLT_THRESHOLD     1800     // 180.0V in 0.1V units
-
 // Calculate samples needed: cycles * samples_per_cycle * 2_channels
 #define TOTAL_SAMPLES      (CYCLES_TO_MEASURE * (SAMPLE_RATE / AC_FREQ) * 2)
 
-/* ================= GLOBALS ================= */
+#define AUTO_TIMER_MIN      1        // Auto timer duration in minutes
 
-volatile uint32_t sumY = 0, sumB = 0;
+/* ================= GLOBALS ================= */
 volatile uint16_t count = 0;
 volatile uint8_t ch_index = 0;
 
 volatile uint16_t maxY = 0;
 volatile uint16_t maxB = 0;
 
-#define ADC_THRESHOLD 20   // adjust experimentally
+#define ADC_THRESHOLD 600   // adjust experimentally
 
 uint16_t rmsY = 0, rmsB = 0;
-// uint16_t OFFSET = 512;
 /* ================= GLOBALS ================= */
-// volatile uint16_t OFFSET = 0;
 
 /* Timer */
 volatile uint32_t stableCounter = 0;
-volatile uint32_t tim4_irq_count = 0;
-volatile uint8_t tim2_triggered = 0;
-uint8_t timerRunning = 1;  // set 1 for testing, will be set to 0 after stableCounter reaches threshold
-uint8_t faultState = 1;
+volatile bool timerRunning = 0;  // set 1 for testing, will be set to 0 after stableCounter reaches threshold
 
 /* ================= FUNCTION PROTOTYPES ================= */
 
@@ -133,13 +126,7 @@ void main(void)
     while(1)
     {
 
-        // this is common code that runs in main loop, can be used for testing or other purposes
-        // if (tim2_triggered)
-        // {
-        //     tim2_triggered = 0;
-        //     UART1_SendString("TIM2 IRQ count=");
-        // }
-        
+       
             // UART1_SendString("Samples: ");
             // UART1_SendU16(count);
             // UART1_SendString("\n");
@@ -149,40 +136,50 @@ void main(void)
 
             disableInterrupts();
 
-            uint16_t peakY = maxY;
-            uint16_t peakB = maxB;
-
+            uint16_t peakY_average = maxY;
+            uint16_t peakB_average = maxB;
             maxY = 0;
             maxB = 0;
             count = 0;
 
-            enableInterrupts();
+            //  UART1_SendString("Measurement completed. Peak Y=");
+            //  UART1_SendU16(peakY_average);
+            //  UART1_SendString(", Peak B=");
+            //  UART1_SendU16(peakB_average);
+            //  UART1_SendString("\r\n");
 
+            enableInterrupts();
+            
+            static uint8_t faultTriggerCount = 0;
             /* ===== FAULT LOGIC ===== */
-            if (peakY > ADC_THRESHOLD)
+            if (peakY_average > ADC_THRESHOLD)// && peakB_average > ADC_THRESHOLD) // Both channels above threshold, considered stable
             {
-                if (!timerRunning)
+                if (!timerRunning && stableCounter == 0)
                 {
                     timerRunning = 1;
                     stableCounter = 0;
                 }
 
+                faultTriggerCount = 0;
+
                 GPIO_WriteLow(GPIOC, GPIO_PIN_3);  // Fault LED OFF
-                GPIO_WriteHigh(GPIOB, GPIO_PIN_4); // OK LED ON
+                // GPIO_WriteHigh(GPIOD, GPIO_PIN_3); // OK LED ON
             }
             else
             {
                 timerRunning = 0;
                 stableCounter = 0;
-                faultState = 1;
 
                 GPIO_WriteHigh(GPIOC, GPIO_PIN_3); // Fault LED ON
-                GPIO_WriteLow(GPIOB, GPIO_PIN_4);  // OK LED OFF
-                GPIO_WriteLow(GPIOD, GPIO_PIN_4);  // Relay OFF
+                GPIO_WriteLow(GPIOD, GPIO_PIN_3);  // OK LED OFF
+
+                if(faultTriggerCount++ > 3){
+                    faultTriggerCount = 0;
+                    GPIO_WriteLow(GPIOD, GPIO_PIN_4);  // Relay OFF
+                }
             }
 
             /* Reset */
-            sumY = sumB = 0;
             count = 0;
         }
 
@@ -206,15 +203,18 @@ void GPIO_Config(void)
 
     /* Outputs */
     GPIO_Init(GPIOC, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Fault LED
-    GPIO_Init(GPIOB, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // OK LED
-    GPIO_Init(GPIOB, GPIO_PIN_5, GPIO_MODE_OUT_PP_LOW_FAST); // Debug LED
+    GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // OK LED
     GPIO_Init(GPIOD, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // Relay
+
+    
+    // GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Debug LED
 }
 
 /* ================= TIM4 (1ms Timer) ================= */
 
 void TIM4_Config(void)
 {
+
     TIM4_TimeBaseInit(TIM4_PRESCALER_128, 125);
     TIM4_ITConfig(TIM4_IT_UPDATE, ENABLE);
     TIM4_Cmd(ENABLE);
@@ -224,7 +224,11 @@ void TIM4_Config(void)
 
 void TIM2_Config(void)
 {
-    TIM2_TimeBaseInit(TIM2_PRESCALER_16, 499);  // 500us period
+    if(SAMPLE_RATE == 4000){
+        TIM2_TimeBaseInit(TIM2_PRESCALER_16, 124);  // 125 µs
+    }else if(SAMPLE_RATE == 1000){
+        TIM2_TimeBaseInit(TIM2_PRESCALER_16, 499);  // 500us period
+    }
     TIM2_ITConfig(TIM2_IT_UPDATE, ENABLE);
     TIM2_Cmd(ENABLE);
 }
@@ -232,8 +236,6 @@ void TIM2_Config(void)
 INTERRUPT_HANDLER(TIM2_UPD_OVF_BRK_IRQHandler, 13)
 {
     TIM2_ClearITPendingBit(TIM2_IT_UPDATE);
-    // tim2_triggered = 1; 
-    // GPIO_WriteHigh(GPIOB, GPIO_PIN_5);
     ADC1_StartConversion();
 }
 
@@ -250,39 +252,6 @@ void UART1_SendChar(char c)
     UART1_SendData8((uint8_t)c);
     while (UART1_GetFlagStatus(UART1_FLAG_TXE) == RESET);
 }
-
-
-
-/* ================= ADC CALIBRATION ================= */
-// void ADC_Calibration(void)
-// {
-//     ADC1_DeInit();
-
-//     ADC1_Init(
-//         ADC1_CONVERSIONMODE_CONTINUOUS,
-//         ADC1_CHANNEL_2,
-//         ADC1_PRESSEL_FCPU_D2,
-//         ADC1_EXTTRIG_GPIO,
-//         DISABLE,
-//         ADC1_ALIGN_RIGHT,
-//         ADC1_SCHMITTTRIG_ALL,
-//         DISABLE
-//     );
-
-//     ADC1_Cmd(ENABLE);
-
-//     /* ===== OFFSET CALIBRATION ===== */
-//     uint32_t offset_sum = 0;
-//     for(int i = 0; i < 100; i++)
-//     {
-//         ADC1_StartConversion();
-//         while(!ADC1_GetFlagStatus(ADC1_FLAG_EOC));
-//         offset_sum += ADC1_GetConversionValue();
-//     }
-//     OFFSET = offset_sum / 100;
-
-//     ADC1_Cmd(DISABLE);
-// }
 
 /* ================= ADC ================= */
 void ADC_Config(void)
@@ -313,6 +282,9 @@ void ADC1_IRQHandler(void) __interrupt(22)
     if (ch_index == 0)
     {
         if (adc > maxY) maxY = adc;
+        // UART1_SendString("adc: ");
+        // UART1_SendU16(adc);
+        // UART1_SendString("\r\n");
 
         ch_index = 1;
         ADC1_ConversionConfig(ADC1_CONVERSIONMODE_SINGLE, ADC1_CHANNEL_3, ADC1_ALIGN_RIGHT);
@@ -326,8 +298,9 @@ void ADC1_IRQHandler(void) __interrupt(22)
 
     count++;
 
+
     /* Debug pulse (very fast toggle) */
-    GPIO_WriteReverse(GPIOB, GPIO_PIN_5);
+    // GPIO_WriteReverse(GPIOD, GPIO_PIN_3);
 
     ADC1_ClearITPendingBit(ADC1_IT_EOC);
 }
@@ -337,27 +310,20 @@ INTERRUPT_HANDLER(TIM4_UPD_OVF_IRQHandler, 23)
 {
     TIM4_ClearITPendingBit(TIM4_IT_UPDATE);
 
-    // below code is for testing timer interrupt, can be removed in final version
-    // tim4_irq_count++;
-    // if ((tim4_irq_count % 100) == 0) {
-    //     UART1_SendString("TIM4 IRQ\r\n");
-    // }
-    // GPIO_WriteHigh(GPIOB, GPIO_PIN_5);
-
     if (timerRunning)
     {
         stableCounter++;
 
-        if (stableCounter >= 1000) // ~5 min
+        if(stableCounter % 250 == 0){
+            GPIO_WriteReverse(GPIOD, GPIO_PIN_3); // Debug toggle every second
+        }
+
+        if (stableCounter >= (60000)) // ~5 min
         {
-            faultState = 0;
 
             UART1_SendString("Auto Timer out is completed. motor is starting.\r\n");
-
-            GPIO_WriteLow(GPIOD, GPIO_PIN_3);  // Fault OFF
-            GPIO_WriteHigh(GPIOB, GPIO_PIN_4); // OK ON
             GPIO_WriteHigh(GPIOD, GPIO_PIN_4); // Relay ON
-
+            GPIO_WriteHigh(GPIOD, GPIO_PIN_3); // OK LED ON
             timerRunning = 0;
         }
     }
