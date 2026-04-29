@@ -6,7 +6,7 @@
 /* Private define ------------------------------------------------------------*/
 #define PUTCHAR_PROTOTYPE int putchar(int c)
 #define GETCHAR_PROTOTYPE int getchar(void)
-volatile uint16_t adcBuffer[buffer_size];
+volatile int16_t adcBuffer[buffer_size];
 volatile uint16_t index = 0;
 uint16_t rmsY = 0, rmsB = 0;
 volatile uint16_t sum_of_rms_value = 0;
@@ -86,7 +86,7 @@ static void UART1_SendU32(uint32_t value)
 #define SAMPLES 200          // Samples per measurement period
 #define AC_FREQ 50           // AC frequency in Hz (50 or 60)
 #define SAMPLE_RATE 1000     // Samples per second per channel (Hz)
-#define CYCLES_TO_MEASURE 12 // Number of AC cycles to measure
+#define CYCLES_TO_MEASURE 5 // Number of AC cycles to measure
 
 // Voltage scaling in 0.1V units: 5V * 100 (gain) = 500
 #define ADC_VOLTAGE_SCALE 500
@@ -179,7 +179,7 @@ void main(void)
             }
             uint16_t rms_value;
             rms_value =
-                (uint16_t)((516UL * isqrt(local_sum / buffer_size)) / 1000UL);
+                (uint16_t)((1500UL * isqrt(local_sum / buffer_size)) / 1000UL);
 
             sum_of_rms_value += rms_value;
             adc_squar_sum_count++;
@@ -231,7 +231,7 @@ void main(void)
                 faultTriggerCount = 0;
 
                 GPIO_WriteLow(GPIOC, GPIO_PIN_3);
-                GPIO_WriteHigh(GPIOD, GPIO_PIN_3);
+                // GPIO_WriteHigh(GPIOD, GPIO_PIN_3);
             }
             else
             {
@@ -339,7 +339,7 @@ void main(void)
         uint16_t adc = ADC1_GetConversionValue();
         if (index < buffer_size)
         {
-            adcBuffer[index++] = adc;
+            adcBuffer[index++] = adc-512;
         }
         ADC1_ClearITPendingBit(ADC1_IT_EOC);
     }
@@ -353,7 +353,7 @@ void main(void)
         {
             stableCounter++;
 
-            if (stableCounter % 250 == 0)
+            if (stableCounter % 500 == 0)
             {
                 GPIO_WriteReverse(GPIOD, GPIO_PIN_3); // Debug toggle every second
             }
