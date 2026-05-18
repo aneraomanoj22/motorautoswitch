@@ -10,6 +10,7 @@ volatile int16_t adcBuffer[buffer_size];
 volatile uint16_t index = 0;
 uint16_t rmsY = 0, rmsB = 0;
 volatile uint16_t sum_of_rms_value = 0;
+volatile bool motorOn = 0;
 static void UART1_SendString(const char *s)
 {
     while (*s)
@@ -105,12 +106,14 @@ volatile uint8_t ch_index = 0;
 volatile uint32_t adc_squar_sum = 0;
 volatile uint32_t adc_squar_sum_count = 0;
 
-#define ADC_THRESHOLD 200 // adjust experimentally
+#define ADC_THRESHOLD 290 // adjust experimentally
 
 /* ================= GLOBALS ================= */
 
 /* Timer */
 volatile uint32_t stableCounter = 0;
+volatile uint8_t lineFaultActive = 0;
+volatile uint16_t lineFaultMs = 0;
 volatile bool timerRunning = 0; // set 1 for testing, will be set to 0 after stableCounter reaches threshold
 
 /* ================= FUNCTION PROTOTYPES ================= */
@@ -175,7 +178,7 @@ void main(void)
             for (uint16_t i = 0; i < buffer_size; i++)
             {
                 uint32_t sample = adcBuffer[i];
-                local_sum += (sample * sample);
+                local_sum += ((int32_t)sample * (int32_t)sample);
             }
             uint16_t rms_value;
             rms_value =
@@ -222,29 +225,33 @@ void main(void)
             if ((rmsY > ADC_THRESHOLD) &&
                 (rmsB > ADC_THRESHOLD))
             {
+                /* Voltage healthy */
+
+                lineFaultActive = 0;
+                lineFaultMs = 0;
+
                 if (!timerRunning && !stableCounter)
                 {
                     timerRunning = 1;
                     stableCounter = 0;
                 }
 
-                faultTriggerCount = 0;
-
-                GPIO_WriteLow(GPIOC, GPIO_PIN_3);
-                // GPIO_WriteHigh(GPIOD, GPIO_PIN_3);
+                GPIO_WriteLow(GPIOC, GPIO_PIN_3);   // Fault LED OFF
             }
             else
             {
-                timerRunning = 0;
-                stableCounter = 0;
+                GPIO_WriteHigh(GPIOC, GPIO_PIN_3);  // Fault LED ON
+                
 
-                GPIO_WriteHigh(GPIOC, GPIO_PIN_3);
-                GPIO_WriteLow(GPIOD, GPIO_PIN_3);
-
-                if (++faultTriggerCount >= 3)
+                if (motorOn)
                 {
-                    faultTriggerCount = 0;
-                    GPIO_WriteLow(GPIOD, GPIO_PIN_4);
+                    lineFaultActive = 1;
+                }else{
+                    
+                    /* Voltage fault */
+                    timerRunning = 0;
+                    stableCounter = 0;
+                    GPIO_WriteLow(GPIOD, GPIO_PIN_3); // OK LED ON
                 }
             }
         }
@@ -269,6 +276,7 @@ void main(void)
         GPIO_Init(GPIOC, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Fault LED
         GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // OK LED
         GPIO_Init(GPIOD, GPIO_PIN_4, GPIO_MODE_OUT_PP_LOW_FAST); // Relay
+        GPIO_WriteLow(GPIOD, GPIO_PIN_4);   // Relay OFF
 
         // GPIO_Init(GPIOD, GPIO_PIN_3, GPIO_MODE_OUT_PP_LOW_FAST); // Debug LED
     }
@@ -339,7 +347,8 @@ void main(void)
         uint16_t adc = ADC1_GetConversionValue();
         if (index < buffer_size)
         {
-            adcBuffer[index++] = adc-512;
+            int16_t centered = (int16_t)adc - 512;
+            adcBuffer[index++] = centered;
         }
         ADC1_ClearITPendingBit(ADC1_IT_EOC);
     }
@@ -358,16 +367,44 @@ void main(void)
                 GPIO_WriteReverse(GPIOD, GPIO_PIN_3); // Debug toggle every second
             }
 
-            if (stableCounter >= (60000)) // ~5 min
+            if (stableCounter >= (5000)) // ~5 min
             {
 
-                UART1_SendString("Auto Timer out is completed. motor is starting.\r\n");
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ("Auto Timer out is completed. motor is starting.\r\n");
                 GPIO_WriteHigh(GPIOD, GPIO_PIN_4); // Relay ON
                 GPIO_WriteHigh(GPIOD, GPIO_PIN_3); // OK LED ON
+                motorOn = 1;
                 timerRunning = 0;
             }
         }
+       /* ================= MOTOR FAULT TIMER ================= */
+
+        if(lineFaultActive)
+        {
+            lineFaultMs++;
+
+            /* 2 seconds fault delay */
+            if(lineFaultMs >= 1000)
+            {
+                UART1_SendString("Line fault detected. Motor OFF\r\n");
+
+                GPIO_WriteLow(GPIOD, GPIO_PIN_4);   // Relay OFF
+                GPIO_WriteLow(GPIOD, GPIO_PIN_3);   // OK LED OFF
+
+                motorOn = 0;
+                /* Voltage fault */
+                timerRunning = 0;
+                stableCounter = 0;
+                lineFaultActive = 0;
+                lineFaultMs = 0;
+            }
+        }
+        else
+        {
+            lineFaultMs = 0;
+        }
     }
+
 
     /* ================= INTEGER SQRT ================= */
 
