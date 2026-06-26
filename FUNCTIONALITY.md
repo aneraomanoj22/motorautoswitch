@@ -113,7 +113,7 @@ UART debug output includes:
 
 - Startup message
 - Averaged RMS values for Y and B phases
-- Motor shutdown message when a line fault is confirmed
+- Motor start and shutdown messages
 
 Example RMS output:
 
@@ -125,13 +125,13 @@ Average RMS value: 312, 309
 
 The main loop performs two high-level jobs:
 
-1. Process completed ADC sample buffers into RMS blocks.
+1. Process completed ADC square-sum blocks into RMS values.
 2. Evaluate averaged phase readings against the configured threshold.
 
 Time-sensitive sampling and delay counting are handled by interrupts:
 
 - `TIM2_UPD_OVF_BRK_IRQHandler`: starts ADC conversion
-- `ADC1_IRQHandler`: stores centered ADC samples
+- `ADC1_IRQHandler`: accumulates centered ADC sample squares
 - `TIM4_UPD_OVF_IRQHandler`: manages start delay and fault delay timers
 
 ## Version 1.0.0 Behavior
@@ -143,4 +143,5 @@ The `1.0.0` release documents the current baseline behavior:
 - Threshold-based line health detection
 - Delayed motor relay start after stable voltage
 - Delayed shutdown after confirmed running fault
-- UART diagnostics for startup, RMS values, and shutdown events
+- UART diagnostics for startup, RMS values, and motor events
+
