@@ -35,6 +35,7 @@ volatile uint16_t lineFaultMs = 0;
 volatile bool timerRunning = 0;
 volatile uint8_t motorStartMessagePending = 0;
 volatile uint8_t motorFaultMessagePending = 0;
+volatile uint8_t motorFaultLatched = 0;
 
 /* ================= FUNCTION PROTOTYPES ================= */
 
@@ -124,6 +125,7 @@ static void ProcessPhaseLogic(void)
     {
         lineFaultActive = 0;
         lineFaultMs = 0;
+        motorFaultLatched = 0;
 
         if (!timerRunning && !stableCounter && !motorOn)
         {
@@ -136,12 +138,14 @@ static void ProcessPhaseLogic(void)
     {
         GPIO_WriteHigh(GPIOC, GPIO_PIN_3); // Fault LED ON
 
-        if (motorOn)
+        if (motorOn && !motorFaultLatched)
         {
             lineFaultActive = 1;
         }
         else
         {
+            lineFaultActive = 0;
+            lineFaultMs = 0;
             timerRunning = 0;
             stableCounter = 0;
             GPIO_WriteLow(GPIOD, GPIO_PIN_3); // OK LED OFF
@@ -360,6 +364,7 @@ INTERRUPT_HANDLER(TIM4_UPD_OVF_IRQHandler, 23)
             stableCounter = 0;
             lineFaultActive = 0;
             lineFaultMs = 0;
+            motorFaultLatched = 1;
             motorFaultMessagePending = 1;
         }
     }
@@ -435,3 +440,4 @@ void assert_failed(uint8_t *file, uint32_t line)
 #endif
 
 /************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/
+
