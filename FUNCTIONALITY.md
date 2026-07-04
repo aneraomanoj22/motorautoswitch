@@ -3,8 +3,9 @@
 ## Overview
 
 ASMOTOR is firmware for an STM8S003F3P6-based motor protection controller. It
-monitors two AC input phases, estimates their RMS levels from ADC samples, and
-controls status LEDs plus a relay output for motor start and shutdown behavior.
+monitors two line-to-line AC voltage inputs for a three-phase motor, estimates
+their RMS levels from ADC samples, and controls status LEDs plus a relay output
+for motor start and shutdown behavior.
 
 The firmware is designed around timer-driven ADC sampling and interrupt-based
 timing so phase monitoring continues while the main loop evaluates completed
@@ -14,8 +15,8 @@ sample windows.
 
 ### Inputs
 
-- `PC4`: Y phase ADC input
-- `PD2`: B phase ADC input
+- `PC4`: RY line-voltage ADC input
+- `PD2`: YB line-voltage ADC input
 
 ### Outputs
 
@@ -52,29 +53,36 @@ RMS value for that sample block, restarts sampling, and resets the buffer index.
 
 The firmware averages multiple RMS blocks before accepting the phase reading.
 
-## Phase Measurement
+## Line-Voltage Measurement
 
 The firmware alternates between the two ADC channels:
 
-- Channel 2 for the Y phase
-- Channel 3 for the B phase
+- Channel 2 for the RY line-voltage input
+- Channel 3 for the YB line-voltage input
 
-Each phase reading is built from `CYCLES_TO_MEASURE` RMS blocks. After the
-configured number of blocks is collected, the average RMS value is saved as
-either `rmsY` or `rmsB`, and the next phase becomes active.
+Each line-voltage reading is built from `CYCLES_TO_MEASURE` RMS blocks. After
+the configured number of blocks is collected, the average RMS value is saved as
+`rmsRY` or `rmsYB`, and the next ADC channel becomes active. The first ADC sample
+after each channel switch is discarded to allow the ADC mux to settle.
 
-The current threshold is:
+Protection logic is evaluated only after both RY and YB have fresh readings.
+The current adjustable limits are:
 
 ```c
-#define ADC_THRESHOLD 290
+#define LINE_RMS_MIN_ON 290
+#define LINE_RMS_MIN_OFF 260
+#define LINE_RMS_MAX 650
+#define IMBALANCE_LIMIT_PCT 10
 ```
 
-Both phase RMS values must be above this threshold for the input line to be
-considered healthy.
+The line pair is considered healthy only when both measured line voltages are
+inside the RMS window and their difference is within the configured imbalance
+limit. `LINE_RMS_MIN_OFF` provides hysteresis after the line has already been
+accepted as healthy.
 
 ## Motor Start Logic
 
-When both monitored phases are healthy:
+When both measured line voltages are healthy:
 
 - The fault LED is turned off.
 - The line fault state is cleared.
@@ -90,7 +98,7 @@ counter reaches the configured start delay, the firmware:
 
 ## Fault Handling
 
-If either phase falls below the ADC threshold:
+If either measured line voltage falls outside the allowed window, or if line-voltage imbalance is too high:
 
 - The fault LED is turned on.
 - If the motor has not started, the start timer is reset and the OK/status LED
@@ -112,13 +120,13 @@ it:
 UART debug output includes:
 
 - Startup message
-- Averaged RMS values for Y and B phases
+- Averaged RMS values for RY and YB line-voltage inputs
 - Motor start and shutdown messages
 
 Example RMS output:
 
 ```text
-Average RMS value: 312, 309
+Line RMS RY,YB: 312, 309
 ```
 
 ## Main Runtime Loop
@@ -126,7 +134,7 @@ Average RMS value: 312, 309
 The main loop performs two high-level jobs:
 
 1. Process completed ADC square-sum blocks into RMS values.
-2. Evaluate averaged phase readings against the configured threshold.
+2. Evaluate fresh RY/YB readings against the voltage window and imbalance limit.
 
 Time-sensitive sampling and delay counting are handled by interrupts:
 
@@ -138,9 +146,9 @@ Time-sensitive sampling and delay counting are handled by interrupts:
 
 The `1.0.0` release documents the current baseline behavior:
 
-- Dual-phase RMS monitoring
-- Alternating ADC channel measurement
-- Threshold-based line health detection
+- Two-wire line-to-line RMS monitoring
+- Alternating ADC channel measurement with first-sample discard
+- Window, hysteresis, and imbalance-based line health detection
 - Delayed motor relay start after stable voltage
 - Delayed shutdown after confirmed running fault
 - UART diagnostics for startup, RMS values, and motor events

@@ -10,13 +10,16 @@
 #define RMS_BLOCK_SAMPLES 200U
 #define CYCLES_TO_MEASURE 5U
 #define ADC_MIDPOINT 512
-#define ADC_THRESHOLD 290U // adjust experimentally
+#define LINE_RMS_MIN_ON 400U  // adjust experimentally
+#define LINE_RMS_MIN_OFF 300U // hysteresis release threshold
+#define LINE_RMS_MAX 650U     // adjust experimentally
+#define IMBALANCE_LIMIT_PCT 20U
 #define MOTOR_START_DELAY_MS 5000UL
 #define LINE_FAULT_DELAY_MS 1000U
 
 /* ================= GLOBALS ================= */
 
-uint16_t rmsY = 0, rmsB = 0;
+uint16_t rmsRY = 0, rmsYB = 0;
 volatile bool motorOn = 0;
 volatile uint8_t ch_index = 0;
 
@@ -24,9 +27,12 @@ volatile uint32_t adc_square_sum = 0;
 volatile uint16_t adc_sample_count = 0;
 volatile uint32_t rmsBlockSum = 0;
 volatile uint8_t rmsBlockReady = 0;
+volatile uint8_t discardNextSample = 1;
 
 volatile uint16_t sum_of_rms_value = 0;
 volatile uint8_t adc_squar_sum_count = 0;
+volatile uint8_t ryFresh = 0;
+volatile uint8_t ybFresh = 0;
 
 /* Timer */
 volatile uint32_t stableCounter = 0;
@@ -36,6 +42,7 @@ volatile bool timerRunning = 0;
 volatile uint8_t motorStartMessagePending = 0;
 volatile uint8_t motorFaultMessagePending = 0;
 volatile uint8_t motorFaultLatched = 0;
+volatile uint8_t lineHealthy = 0;
 
 /* ================= FUNCTION PROTOTYPES ================= */
 
@@ -50,6 +57,7 @@ static void UART1_SendString(const char *s);
 static void UART1_SendU16(uint16_t value);
 static void UART1_ServiceMessages(void);
 static void ADC_SelectChannel(uint8_t phaseIndex);
+static uint8_t IsLinePairHealthy(void);
 static void ProcessPhaseLogic(void);
 
 /* ================= UART HELPERS ================= */
@@ -116,13 +124,40 @@ static void ADC_SelectChannel(uint8_t phaseIndex)
         ADC1_CONVERSIONMODE_SINGLE,
         phaseIndex == 0 ? ADC1_CHANNEL_2 : ADC1_CHANNEL_3,
         ADC1_ALIGN_RIGHT);
+    discardNextSample = 1;
+}
+
+static uint8_t IsLinePairHealthy(void)
+{
+    uint16_t min_rms = lineHealthy ? LINE_RMS_MIN_OFF : LINE_RMS_MIN_ON;
+    uint16_t avg;
+    uint16_t diff;
+
+    if ((rmsRY < min_rms) || (rmsYB < min_rms) ||
+        (rmsRY > LINE_RMS_MAX) || (rmsYB > LINE_RMS_MAX))
+    {
+        return 0;
+    }
+
+    avg = (uint16_t)(((uint32_t)rmsRY + (uint32_t)rmsYB) / 2U);
+    if (avg == 0)
+    {
+        return 0;
+    }
+
+    diff = rmsRY > rmsYB ? (rmsRY - rmsYB) : (rmsYB - rmsRY);
+    return ((uint32_t)diff * 100UL) <= ((uint32_t)avg * IMBALANCE_LIMIT_PCT);
 }
 
 static void ProcessPhaseLogic(void)
 {
-    if ((rmsY > ADC_THRESHOLD) &&
-        (rmsB > ADC_THRESHOLD))
+    uint8_t healthy = IsLinePairHealthy();
+
+    lineHealthy = healthy;
+
+    if (healthy)
     {
+        disableInterrupts();
         lineFaultActive = 0;
         lineFaultMs = 0;
         motorFaultLatched = 0;
@@ -131,6 +166,7 @@ static void ProcessPhaseLogic(void)
         {
             timerRunning = 1;
         }
+        enableInterrupts();
 
         GPIO_WriteLow(GPIOC, GPIO_PIN_3); // Fault LED OFF
     }
@@ -138,9 +174,11 @@ static void ProcessPhaseLogic(void)
     {
         GPIO_WriteHigh(GPIOC, GPIO_PIN_3); // Fault LED ON
 
+        disableInterrupts();
         if (motorOn && !motorFaultLatched)
         {
             lineFaultActive = 1;
+            enableInterrupts();
         }
         else
         {
@@ -148,6 +186,7 @@ static void ProcessPhaseLogic(void)
             lineFaultMs = 0;
             timerRunning = 0;
             stableCounter = 0;
+            enableInterrupts();
             GPIO_WriteLow(GPIOD, GPIO_PIN_3); // OK LED OFF
         }
     }
@@ -194,12 +233,14 @@ void main(void)
 
             if (ch_index == 0)
             {
-                rmsY = avg_rms;
+                rmsRY = avg_rms;
+                ryFresh = 1;
                 ch_index = 1;
             }
             else
             {
-                rmsB = avg_rms;
+                rmsYB = avg_rms;
+                ybFresh = 1;
                 ch_index = 0;
             }
 
@@ -207,13 +248,18 @@ void main(void)
             adc_squar_sum_count = 0;
             ADC_SelectChannel(ch_index);
 
-            UART1_SendString("Average RMS value: ");
-            UART1_SendU16(rmsY);
+            UART1_SendString("Line RMS RY,YB: ");
+            UART1_SendU16(rmsRY);
             UART1_SendString(", ");
-            UART1_SendU16(rmsB);
+            UART1_SendU16(rmsYB);
             UART1_SendString("\r\n");
 
-            ProcessPhaseLogic();
+            if (ryFresh && ybFresh)
+            {
+                ryFresh = 0;
+                ybFresh = 0;
+                ProcessPhaseLogic();
+            }
         }
 
         TIM2_Cmd(ENABLE);
@@ -309,16 +355,24 @@ void ADC1_IRQHandler(void) __interrupt(22)
     if (!rmsBlockReady)
     {
         int16_t centered = (int16_t)adc - ADC_MIDPOINT;
-        adc_square_sum += ((int32_t)centered * (int32_t)centered);
-        adc_sample_count++;
 
-        if (adc_sample_count >= RMS_BLOCK_SAMPLES)
+        if (discardNextSample)
         {
-            rmsBlockSum = adc_square_sum;
-            adc_square_sum = 0;
-            adc_sample_count = 0;
-            rmsBlockReady = 1;
-            TIM2_Cmd(DISABLE);
+            discardNextSample = 0;
+        }
+        else
+        {
+            adc_square_sum += ((int32_t)centered * (int32_t)centered);
+            adc_sample_count++;
+
+            if (adc_sample_count >= RMS_BLOCK_SAMPLES)
+            {
+                rmsBlockSum = adc_square_sum;
+                adc_square_sum = 0;
+                adc_sample_count = 0;
+                rmsBlockReady = 1;
+                TIM2_Cmd(DISABLE);
+            }
         }
     }
 
