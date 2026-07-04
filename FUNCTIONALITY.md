@@ -69,16 +69,23 @@ Protection logic is evaluated only after both RY and YB have fresh readings.
 The current adjustable limits are:
 
 ```c
-#define LINE_RMS_MIN_ON 290
-#define LINE_RMS_MIN_OFF 260
+#define LINE_RMS_MIN_ON 400
+#define LINE_RMS_MIN_OFF 300
 #define LINE_RMS_MAX 650
-#define IMBALANCE_LIMIT_PCT 10
+#define IMBALANCE_LIMIT_PCT 20
+#define BAD_PAIR_LIMIT 3
+#define GOOD_PAIR_LIMIT 2
 ```
 
-The line pair is considered healthy only when both measured line voltages are
-inside the RMS window and their difference is within the configured imbalance
-limit. `LINE_RMS_MIN_OFF` provides hysteresis after the line has already been
-accepted as healthy.
+Each measured line RMS value is passed through a median-of-3 filter before
+protection evaluation. The line pair is considered healthy only when both
+filtered line voltages are inside the RMS window and their difference is within
+the configured imbalance limit. `LINE_RMS_MIN_OFF` provides hysteresis after the
+line has already been accepted as healthy.
+
+To reject short spikes, the firmware requires consecutive fresh-pair decisions:
+`GOOD_PAIR_LIMIT` healthy pairs before accepting the line as healthy, and
+`BAD_PAIR_LIMIT` unhealthy pairs before accepting the line as faulty.
 
 ## Motor Start Logic
 
@@ -148,6 +155,8 @@ The `1.0.0` release documents the current baseline behavior:
 
 - Two-wire line-to-line RMS monitoring
 - Alternating ADC channel measurement with first-sample discard
+- Median-of-3 RMS filtering
+- Consecutive good/bad pair confirmation
 - Window, hysteresis, and imbalance-based line health detection
 - Delayed motor relay start after stable voltage
 - Delayed shutdown after confirmed running fault

@@ -14,12 +14,18 @@
 #define LINE_RMS_MIN_OFF 300U // hysteresis release threshold
 #define LINE_RMS_MAX 650U     // adjust experimentally
 #define IMBALANCE_LIMIT_PCT 20U
+#define BAD_PAIR_LIMIT 3U
+#define GOOD_PAIR_LIMIT 2U
 #define MOTOR_START_DELAY_MS 5000UL
 #define LINE_FAULT_DELAY_MS 1000U
 
 /* ================= GLOBALS ================= */
 
 uint16_t rmsRY = 0, rmsYB = 0;
+uint16_t rmsRYHistory[3] = {0, 0, 0};
+uint16_t rmsYBHistory[3] = {0, 0, 0};
+uint8_t rmsRYHistoryCount = 0;
+uint8_t rmsYBHistoryCount = 0;
 volatile bool motorOn = 0;
 volatile uint8_t ch_index = 0;
 
@@ -43,6 +49,8 @@ volatile uint8_t motorStartMessagePending = 0;
 volatile uint8_t motorFaultMessagePending = 0;
 volatile uint8_t motorFaultLatched = 0;
 volatile uint8_t lineHealthy = 0;
+volatile uint8_t badPairCount = 0;
+volatile uint8_t goodPairCount = 0;
 
 /* ================= FUNCTION PROTOTYPES ================= */
 
@@ -57,6 +65,8 @@ static void UART1_SendString(const char *s);
 static void UART1_SendU16(uint16_t value);
 static void UART1_ServiceMessages(void);
 static void ADC_SelectChannel(uint8_t phaseIndex);
+static uint16_t Median3(uint16_t a, uint16_t b, uint16_t c);
+static uint16_t FilterLineRms(uint16_t *history, uint8_t *count, uint16_t value);
 static uint8_t IsLinePairHealthy(void);
 static void ProcessPhaseLogic(void);
 
@@ -127,6 +137,42 @@ static void ADC_SelectChannel(uint8_t phaseIndex)
     discardNextSample = 1;
 }
 
+
+static uint16_t Median3(uint16_t a, uint16_t b, uint16_t c)
+{
+    if (a > b)
+    {
+        uint16_t t = a;
+        a = b;
+        b = t;
+    }
+    if (b > c)
+    {
+        uint16_t t = b;
+        b = c;
+        c = t;
+    }
+    if (a > b)
+    {
+        b = a;
+    }
+    return b;
+}
+
+static uint16_t FilterLineRms(uint16_t *history, uint8_t *count, uint16_t value)
+{
+    history[0] = history[1];
+    history[1] = history[2];
+    history[2] = value;
+
+    if (*count < 3U)
+    {
+        (*count)++;
+        return value;
+    }
+
+    return Median3(history[0], history[1], history[2]);
+}
 static uint8_t IsLinePairHealthy(void)
 {
     uint16_t min_rms = lineHealthy ? LINE_RMS_MIN_OFF : LINE_RMS_MIN_ON;
@@ -151,11 +197,34 @@ static uint8_t IsLinePairHealthy(void)
 
 static void ProcessPhaseLogic(void)
 {
-    uint8_t healthy = IsLinePairHealthy();
+    uint8_t measuredHealthy = IsLinePairHealthy();
 
-    lineHealthy = healthy;
+    if (measuredHealthy)
+    {
+        badPairCount = 0;
+        if (goodPairCount < GOOD_PAIR_LIMIT)
+        {
+            goodPairCount++;
+        }
+        if (goodPairCount >= GOOD_PAIR_LIMIT)
+        {
+            lineHealthy = 1;
+        }
+    }
+    else
+    {
+        goodPairCount = 0;
+        if (badPairCount < BAD_PAIR_LIMIT)
+        {
+            badPairCount++;
+        }
+        if (badPairCount >= BAD_PAIR_LIMIT)
+        {
+            lineHealthy = 0;
+        }
+    }
 
-    if (healthy)
+    if (lineHealthy)
     {
         disableInterrupts();
         lineFaultActive = 0;
@@ -191,7 +260,6 @@ static void ProcessPhaseLogic(void)
         }
     }
 }
-
 /* ================= MAIN ================= */
 
 void main(void)
@@ -233,13 +301,13 @@ void main(void)
 
             if (ch_index == 0)
             {
-                rmsRY = avg_rms;
+                rmsRY = FilterLineRms(rmsRYHistory, &rmsRYHistoryCount, avg_rms);
                 ryFresh = 1;
                 ch_index = 1;
             }
             else
             {
-                rmsYB = avg_rms;
+                rmsYB = FilterLineRms(rmsYBHistory, &rmsYBHistoryCount, avg_rms);
                 ybFresh = 1;
                 ch_index = 0;
             }
